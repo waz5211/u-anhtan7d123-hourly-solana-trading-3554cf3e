@@ -36,7 +36,12 @@ let ordersSent = 0;
 function logReturn(closes: number[], bars: number): number {
   if (closes.length < 3) return 0;
   const k = Math.min(bars, closes.length - 1);
-  return Math.log(closes[closes.length - 1] / closes[closes.length - 1 - k]);
+  const latest = closes[closes.length - 1];
+  const earlier = closes[closes.length - 1 - k];
+  // A zero/negative endpoint would make the log NaN and silently poison every
+  // downstream score, breadth count and target weight; treat it as no signal.
+  if (!(latest > 0) || !(earlier > 0)) return 0;
+  return Math.log(latest / earlier);
 }
 
 function hourlyVol(closes: number[], bars = 24): number {
@@ -105,8 +110,13 @@ function computeTargets(symbols: string[], equity: number): Map<string, number> 
 await runBars({
   onBatch(state: BarsState, batch): OrderInput[] {
     for (const bar of batch.bars) {
+      const close = Number(BigInt(bar.c));
+      // Skip a malformed (non-positive / non-finite) close rather than letting
+      // it enter the history window, where it would corrupt volatility and
+      // momentum for the next 96 bars.
+      if (!Number.isFinite(close) || close <= 0) continue;
       const closes = history.get(bar.symbol) ?? [];
-      closes.push(Number(BigInt(bar.c)));
+      closes.push(close);
       if (closes.length > 96) closes.shift();
       history.set(bar.symbol, closes);
     }
